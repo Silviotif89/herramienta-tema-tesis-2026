@@ -13,12 +13,14 @@ const NAMES=["Bielka Rachell Blandón Pèrez","Priscilla Enmanuel Montiel Trujil
 const API='https://selector-tesis-sala-compartida.silvio89.chatgpt.site/api';
 const questions=['¿Qué tan fácil es conseguir la información?','¿Qué tanto conocemos el tema?','¿Cuánto nos interesa el tema?','¿Qué tan posible es terminarlo a tiempo?','¿Qué tan bien definido está el tema?'];
 const scale=['Nada','Poco','Algo','Bastante','Mucho'], short=['Acceso a información','Conocimiento','Interés','Tiempo','Tema definido'];
-let auth='',me=null,state=null,view='public',index=0,proposalDraft=null,voteDraft=null,busy=false;
+let auth='',group=false,selectedRole=null,me=null,state=null,view='public',index=0,proposalDraft=null,voteDraft=null,busy=false;
 const app=document.querySelector('#app'), message=document.querySelector('#notice'), nav=document.querySelector('#nav');
 function mark(t){message.textContent=t}
 function get(st,k){try{return st.getItem(k)}catch{return null}}
 function set(st,k,v){try{st.setItem(k,v)}catch{}}
 function initAuth(){
+ const shared=location.hash.match(/^#grupo=([a-f0-9]{48})$/);
+ if(shared){group=true;auth=shared[1];return}
  let m=location.hash.match(/^#participar=([a-f0-9]{48})$/),k='tesis-en-linea-acceso';
  if(m){auth=m[1];set(sessionStorage,k,auth);history.replaceState(null,'',location.pathname+location.search)}
  else auth=get(sessionStorage,k)||''
@@ -29,7 +31,7 @@ const add=(e,...kids)=>{e.append(...kids);return e}
 function section(title,desc){const x=el('section');x.append(el('h2',title));if(desc)x.append(el('p',desc));app.append(x);return x}
 async function api(path,method='GET',data,withAuth=true){
  let h={};if(auth&&withAuth)h.Authorization='Bearer '+auth;if(data)h['Content-Type']='application/json';
- const r=await fetch(API+path,{method,headers:h,body:data?JSON.stringify(data):undefined,cache:'no-store',credentials:'omit'});const p=await r.json();
+ const r=await fetch(API+path+(group&&withAuth&&selectedRole!==null?'?as='+selectedRole:''),{method,headers:h,body:data?JSON.stringify(data):undefined,cache:'no-store',credentials:'omit'});const p=await r.json();
  if(!r.ok)throw Error(p.error||'No se pudo conectar.');return p
 }
 function takeOld(){
@@ -47,17 +49,27 @@ async function sync(showError=true){
  }catch(e){if(showError)mark(e.message)}
 }
 const saved=(id)=>state.topics.filter(t=>t.author===id).map(t=>t.text);
+async function choose(value){
+ selectedRole=value===''?null:Number(value);me=null;proposalDraft=null;voteDraft=null;index=0;mark('');
+ if(selectedRole!==null){try{me=await api('/me');show(me.id<3?'propose':'vote');return}catch(e){mark(e.message)}}
+ show('public')
+}
 function renderNav(){nav.replaceChildren();const b=el('div',null,{className:'worktabs'});b.append(btn('Ver propuestas',()=>show('public'),view==='public'?'':'secondary'));
  if(me?.id<3)b.append(btn('Mis tres temas',()=>show('propose'),view==='propose'?'':'secondary'));
  if(me)b.append(btn('Votar',()=>show('vote'),view==='vote'?'':'secondary'));
  b.append(btn('Resultados',()=>show('results'),view==='results'?'':'secondary'));nav.append(b);
- if(me)nav.append(el('span',NAMES[me.id],{className:'role-tag'}))
+ if(group){
+ const l=el('label','¿Quién está participando?'),select=el('select',null,{onchange:e=>choose(e.target.value)});
+ select.append(el('option','Elegí tu nombre',{value:'',selected:selectedRole===null}));
+ NAMES.forEach((n,i)=>select.append(el('option',n,{value:String(i),selected:selectedRole===i})));
+ l.append(select);nav.append(l);
+ }else if(me)nav.append(el('span',NAMES[me.id],{className:'role-tag'}))
 }
 function render(){app.replaceChildren();renderNav();if(!state){section('Cargando la sala','Un momento.');return}
  if(view==='public'){let s=section('Propuestas compartidas',state.topics.length+' de 9 temas recibidos. Cualquiera con el enlace puede consultarlos.');
  NAMES.slice(0,3).forEach((n,i)=>{let g=el('div',null,{className:'public-group'}),a=saved(i);g.append(el('h3',n));
  if(a.length){let l=el('ol');a.forEach(t=>l.append(el('li',t)));g.append(l)}else g.append(el('small','Todavía no ha enviado sus temas.'));s.append(g)});
- s.append(btn('Actualizar',()=>sync(),'secondary'));if(!me)s.append(el('p','Para enviar tus temas o votar, usá el enlace personal que te comparta el tutor.',{className:'muted'}));return}
+ s.append(btn('Actualizar',()=>sync(),'secondary'));if(!me&&!group)s.append(el('p','Para participar, abrí el enlace del grupo y seleccioná tu nombre.',{className:'muted'}));return}
  if(view==='propose'&&me?.id<3){
  let s=section('Mis tres temas','Tus títulos se hacen públicos cuando tocás Publicar temas.');
  const own=saved(me.id); if(state.locked){s.append(el('p','La votación ya comenzó. Tus temas se pueden consultar en Ver propuestas.'));return}
@@ -88,6 +100,6 @@ function render(){app.replaceChildren();renderNav();if(!state){section('Cargando
  let d=el('details',null,{className:'criteria-detail'}), l=el('dl',null,{className:'criteria-badges'});r.criteria.forEach((x,i)=>l.append(add(el('div'),el('dt',short[i]),el('dd',x+'/20'))));d.append(el('summary','Ver criterios'),l);li.append(d);board.append(li)} s.append(btn('Descargar resultados',()=>{const text=state.rows.map(r=>r.text+' · '+r.score+'/100 · '+r.criteria.map((x,i)=>short[i]+': '+x+'/20').join(' · ')).join('\n');const a=el('a',null,{href:URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'})),download:'Resultados_tesis.txt'});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500)},'secondary'));return}
  view='public';render()
 }
-async function start(){initAuth();render();if(auth){try{me=await api('/me');if(me.id<3)view='propose';else view='vote'}catch(e){mark(e.message)}}await sync();}
+async function start(){initAuth();render();if(auth&&!group){try{me=await api('/me');if(me.id<3)view='propose';else view='vote'}catch(e){mark(e.message)}}await sync();}
 start();setInterval(()=>{if(!document.hidden&&(view==='public'||(view==='results'&&!state?.rows)))sync(false)},20000);
 </script></html>
